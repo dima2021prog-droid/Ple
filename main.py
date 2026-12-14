@@ -38,6 +38,9 @@ async def start(message: Message):
             "/addproduct Название | Тип | Цена — добавить товар\n"
             "/addstock ID — добавить остатки\n"
             "/stats — статистика\n"
+            "/addreply ТРИГГЕР | ТЕКСТ — шаблон ответа\n"
+            "/replies — список шаблонов\n"
+            "/delreply ID — удалить шаблон\n"
             "/help — помощь"
         )
     else:
@@ -53,7 +56,10 @@ async def help_command(message: Message):
         "/addstock ID — начать добавление остатков, затем отправляй по одной позиции в сообщении.\n"
         "/done — закончить добавление\n"
         "/products — список товаров\n"
-        "/stats — статистика"
+        "/stats — статистика\n"
+        "/addreply ТРИГГЕР | ТЕКСТ — сохранить шаблон ответа (пока без отправки на Playerok)\n"
+        "/replies — список шаблонов\n"
+        "/delreply ID — удалить шаблон"
     )
 
 
@@ -143,6 +149,45 @@ async def products(message: Message):
             f"[{item['kind']}] | остаток: {item['stock_count']}"
         )
     await message.answer("\n".join(lines))
+
+
+@router.message(Command("addreply"))
+async def add_reply(message: Message):
+    if not is_admin(message):
+        return await deny(message)
+    raw = (message.text or "").partition(" ")[2]
+    parts = [part.strip() for part in raw.split("|", 1)]
+    if len(parts) != 2 or not all(parts):
+        return await message.answer("Формат: /addreply ТРИГГЕР | ТЕКСТ ОТВЕТА")
+    if len(parts[0]) > 100 or len(parts[1]) > 1500:
+        return await message.answer("Триггер — до 100 символов, ответ — до 1500 символов.")
+    reply_id = await db.add_reply(parts[0], parts[1])
+    await message.answer(f"Шаблон сохранён. ID: {reply_id}.\nПока он хранится в панели и не отправляется на Playerok автоматически.")
+
+
+@router.message(Command("replies"))
+async def replies(message: Message):
+    if not is_admin(message):
+        return await deny(message)
+    rows = await db.list_replies()
+    if not rows:
+        return await message.answer("Шаблонов пока нет. Добавь: /addreply ТРИГГЕР | ТЕКСТ")
+    lines = ["Шаблоны ответов:"]
+    for item in rows:
+        preview = item["response"].replace("\n", " ")[:120]
+        lines.append(f"#{item['id']} [{item['trigger']}] — {preview}")
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("delreply"))
+async def delete_reply(message: Message):
+    if not is_admin(message):
+        return await deny(message)
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        return await message.answer("Формат: /delreply ID")
+    deleted = await db.delete_reply(int(parts[1]))
+    await message.answer("Шаблон удалён." if deleted else "Шаблон с таким ID не найден.")
 
 
 @router.message(Command("stats"))
