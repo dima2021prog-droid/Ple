@@ -27,7 +27,41 @@ class Database:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS reply_templates (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    trigger TEXT NOT NULL,
+                    response TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
             await conn.commit()
+
+    async def add_reply(self, trigger: str, response: str) -> int:
+        async with aiosqlite.connect(self.path) as conn:
+            cursor = await conn.execute(
+                "INSERT INTO reply_templates(trigger, response) VALUES (?, ?)",
+                (trigger, response),
+            )
+            await conn.commit()
+            return cursor.lastrowid
+
+    async def list_replies(self):
+        async with aiosqlite.connect(self.path) as conn:
+            conn.row_factory = aiosqlite.Row
+            cursor = await conn.execute(
+                "SELECT id, trigger, response, enabled FROM reply_templates ORDER BY id DESC"
+            )
+            return [dict(row) for row in await cursor.fetchall()]
+
+    async def delete_reply(self, reply_id: int) -> bool:
+        async with aiosqlite.connect(self.path) as conn:
+            cursor = await conn.execute(
+                "DELETE FROM reply_templates WHERE id = ?", (reply_id,)
+            )
+            await conn.commit()
+            return cursor.rowcount > 0
 
     async def add_product(self, name: str, kind: str, price: str) -> int:
         async with aiosqlite.connect(self.path) as conn:
