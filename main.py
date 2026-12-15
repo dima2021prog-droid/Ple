@@ -7,6 +7,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.filters import StateFilter
 from PlayerokAPI import Account
+from PlayerokAPI.updater.events import EventType, MessageEvent
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -19,6 +20,49 @@ router = Router()
 db = Database(settings.database_path)
 playerok_account = None
 pending_playerok_account = None
+playerok_listener_task = None
+autoreplies_enabled = True
+
+
+async def start_playerok_listener(account: Account):
+    """Запускает обработку новых сообщений Playerok."""
+    global playerok_listener_task
+    if playerok_listener_task and not playerok_listener_task.done():
+        return
+    listener = account.listener(events=[EventType.NEW_MESSAGE])
+
+    @listener.on(EventType.NEW_MESSAGE)
+    async def on_playerok_message(event: MessageEvent):
+        if not autoreplies_enabled or not event.message or not event.message.chat_id:
+            return
+        incoming = event.message
+        if incoming.is_system or incoming.author_id == account.id:
+            return
+        text = (incoming.text or "").strip()
+        if not text:
+            return
+        templates = await db.list_replies()
+        normalized = text.casefold()
+        for template in templates:
+            if not template.get("enabled", 1):
+                continue
+            trigger = str(template.get("trigger", "")).strip().casefold()
+            response = str(template.get("response", "")).strip()
+            if trigger and response and trigger in normalized:
+                await account.chats.send(incoming.chat_id, response, reply_to=incoming.id)
+                logging.info("Auto-reply sent for trigger #%s", template["id"])
+                break
+
+    async def run_listener():
+        try:
+            logging.info("Playerok auto-reply listener starting")
+            await listener.run()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.exception("Playerok message listener stopped")
+
+    playerok_listener_task = asyncio.create_task(run_listener())
 
 
 class PlayerokLogin(StatesGroup):
@@ -135,8 +179,9 @@ async def playerok_receive_email_code(message: Message, state: FSMContext):
         me = await pending_playerok_account.auth_service.me()
         playerok_account = pending_playerok_account
         pending_playerok_account = None
+        await start_playerok_listener(playerok_account)
         await state.clear()
-        await message.answer(f"Вход выполнен. Аккаунт Playerok: {me.username}.\nСессия пока хранится только в памяти и исчезнет при перезапуске FadeHost. Автовыдача ещё не подключена.")
+        await message.answer(f"Вход выполнен. Аккаунт Playerok: {me.username}.\nАвтоответы запущены. Сессия хранится только в памяти и исчезнет при перезапуске FadeHost.")
     except Exception:
         if pending_playerok_account is not None:
             try:
@@ -162,8 +207,9 @@ async def playerok_receive_2fa_code(message: Message, state: FSMContext):
         me = await pending_playerok_account.auth_service.me()
         playerok_account = pending_playerok_account
         pending_playerok_account = None
+        await start_playerok_listener(playerok_account)
         await state.clear()
-        await message.answer(f"Вход выполнен. Аккаунт Playerok: {me.username}.\nСессия пока хранится только в памяти и исчезнет при перезапуске FadeHost. Автовыдача ещё не подключена.")
+        await message.answer(f"Вход выполнен. Аккаунт Playerok: {me.username}.\nАвтоответы запущены. Сессия хранится только в памяти и исчезнет при перезапуске FadeHost.")
     except Exception:
         if pending_playerok_account is not None:
             try:
@@ -202,7 +248,8 @@ async def help_command(message: Message):
         "/stats — статистика\n"
         "/addreply ТРИГГЕР | ТЕКСТ — сохранить шаблон ответа (пока без отправки на Playerok)\n"
         "/replies — список шаблонов\n"
-        "/delreply ID — удалить шаблон"
+        "/delreply ID — удалить шаблон\\n"
+        "/autoreplies on|off — управление автоответами"
     )
 
 
@@ -339,6 +386,26 @@ async def add_reply(message: Message):
         return await message.answer("Триггер — до 100 символов, ответ — до 1500 символов.")
     reply_id = await db.add_reply(parts[0], parts[1])
     await message.answer(f"Шаблон сохранён. ID: {reply_id}.\nПока он хранится в панели и не отправляется на Playerok автоматически.")
+
+
+@router.message(Command("autoreplies"))
+async def autoreplies_command(message: Message):
+    global autoreplies_enabled
+    if not is_admin(message):
+        return await deny(message)
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) == 1 or parts[1].lower() == "status":
+        status = "включены" if autoreplies_enabled else "выключены"
+        return await message.answer(f"Автоответы {status}.\nВключить: /autoreplies on\nВыключить: /autoreplies off")
+    value = parts[1].lower()
+    if value == "on":
+        autoreplies_enabled = True
+        await message.answer("Автоответы включены.")
+    elif value == "off":
+        autoreplies_enabled = False
+        await message.answer("Автоответы выключены.")
+    else:
+        await message.answer("Используй: /autoreplies on или /autoreplies off")
 
 
 @router.message(Command("replies"))
