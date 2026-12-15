@@ -249,7 +249,7 @@ async def help_command(message: Message):
         "/stats — статистика\n"
         "/addreply ТРИГГЕР | ТЕКСТ — сохранить шаблон ответа (пока без отправки на Playerok)\n"
         "/replies — список шаблонов\n"
-        "/delreply ID — удалить шаблон\\n"
+        "/delreply ID — удалить шаблон\n"
         "/autoreplies on|off — управление автоответами"
     )
 
