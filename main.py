@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from aiogram import Bot, Dispatcher, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
+from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -15,6 +15,14 @@ from app.db import Database
 logging.basicConfig(level=logging.INFO)
 router = Router()
 db = Database(settings.database_path)
+
+ADMIN_MENU = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text="📦 Товары"), KeyboardButton(text="📊 Статистика")],
+        [KeyboardButton(text="🔗 Подключить Playerok"), KeyboardButton(text="ℹ️ Помощь")],
+    ],
+    resize_keyboard=True,
+)
 
 
 class AddStock(StatesGroup):
@@ -41,10 +49,37 @@ async def start(message: Message):
             "/addreply ТРИГГЕР | ТЕКСТ — шаблон ответа\n"
             "/replies — список шаблонов\n"
             "/delreply ID — удалить шаблон\n"
-            "/help — помощь"
+            "/help — помощь",
+            reply_markup=ADMIN_MENU,
         )
     else:
         await message.answer("Бот работает. Панель управления доступна только владельцу.")
+
+
+@router.message(lambda message: message.text == "🔗 Подключить Playerok")
+async def playerok_connect_info(message: Message):
+    if not is_admin(message):
+        return await deny(message)
+    await message.answer(
+        "Подключение Playerok пока не завершено. В проекте ещё нет подтверждённого официального способа авторизации/API.\\n\\n"
+        "Не отправляй сюда пароль, код из почты или Cookie. Как только будет подтверждён разрешённый способ подключения, "
+        "добавим безопасную авторизацию и сохранение сессии. Сейчас аккаунт Playerok не подключён."
+    )
+
+
+@router.message(lambda message: message.text == "📦 Товары")
+async def menu_products(message: Message):
+    await products(message)
+
+
+@router.message(lambda message: message.text == "📊 Статистика")
+async def menu_stats(message: Message):
+    await stats(message)
+
+
+@router.message(lambda message: message.text == "ℹ️ Помощь")
+async def menu_help(message: Message):
+    await help_command(message)
 
 
 @router.message(Command("help"))
