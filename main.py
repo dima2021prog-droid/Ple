@@ -285,12 +285,25 @@ async def products(message: Message):
     rows = await db.list_products()
     if not rows:
         return await message.answer("Каталог пуст. Добавь товар командой /addproduct.")
-    lines = ["Товары:"]
-    for item in rows:
-        lines.append(
-            f"#{item['id']} {item['name']} — {item['price']} "
-            f"[{item['kind']}] | остаток: {item['stock_count']}"
-        )
+    available = [item for item in rows if int(item.get("stock_count") or 0) > 0]
+    unavailable = [item for item in rows if int(item.get("stock_count") or 0) <= 0]
+
+    lines = ["📦 ТОВАРЫ В НАЛИЧИИ"]
+    if available:
+        for item in available:
+            lines.append(
+                f"\n✅ #{item['id']} {item['name']}\n"
+                f"Цена: {item['price']} | Остаток: {item['stock_count']} шт.\n"
+                f"Тип: {item['kind']}"
+            )
+    else:
+        lines.append("\nСейчас нет товаров с доступным остатком.")
+
+    if unavailable:
+        lines.append("\n\n⛔ НЕТ В НАЛИЧИИ")
+        for item in unavailable:
+            lines.append(f"\n#{item['id']} {item['name']} — остаток 0")
+
     await message.answer("\n".join(lines))
 
 
