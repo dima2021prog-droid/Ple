@@ -5,6 +5,8 @@ from decimal import Decimal, InvalidOperation
 from aiogram import Bot, Dispatcher, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.filters import StateFilter
+from PlayerokAPI import Account
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -15,6 +17,14 @@ from app.db import Database
 logging.basicConfig(level=logging.INFO)
 router = Router()
 db = Database(settings.database_path)
+playerok_account = None
+pending_playerok_account = None
+
+
+class PlayerokLogin(StatesGroup):
+    waiting_email = State()
+    waiting_email_code = State()
+    waiting_2fa_code = State()
 
 ADMIN_MENU = ReplyKeyboardMarkup(
     keyboard=[
@@ -57,14 +67,112 @@ async def start(message: Message):
 
 
 @router.message(lambda message: message.text == "🔗 Подключить Playerok")
-async def playerok_connect_info(message: Message):
+async def playerok_connect_info(message: Message, state: FSMContext):
     if not is_admin(message):
         return await deny(message)
+    await state.set_state(PlayerokLogin.waiting_email)
     await message.answer(
-        "Подключение Playerok пока не завершено. В проекте ещё нет подтверждённого официального способа авторизации/API.\n\n"
-        "Не отправляй сюда пароль, код из почты или Cookie. Как только будет подтверждён разрешённый способ подключения, "
-        "добавим безопасную авторизацию и сохранение сессии. Сейчас аккаунт Playerok не подключён."
+        "Введи почту, привязанную к Playerok.\n"
+        "Используется неофициальная библиотека, не одобренная Playerok; продолжай, только если принимаешь этот риск.\n"
+        "Отправь /cancel для отмены."
     )
+
+
+@router.message(Command("cancel"), StateFilter(PlayerokLogin))
+async def cancel_playerok_login(message: Message, state: FSMContext):
+    global pending_playerok_account
+    if not is_admin(message):
+        return await deny(message)
+    if pending_playerok_account is not None:
+        try:
+            await pending_playerok_account.aclose()
+        except Exception:
+            pass
+        pending_playerok_account = None
+    await state.clear()
+    await message.answer("Подключение отменено.")
+
+
+@router.message(PlayerokLogin.waiting_email)
+async def playerok_receive_email(message: Message, state: FSMContext):
+    global pending_playerok_account
+    if not is_admin(message):
+        return await deny(message)
+    email = (message.text or "").strip()
+    if "@" not in email or len(email) > 254 or " " in email:
+        return await message.answer("Похоже, это некорректная почта. Введи адрес ещё раз или /cancel.")
+    account = Account()
+    try:
+        await account.auth_service.send_otp(email)
+        pending_playerok_account = account
+        await state.update_data(email=email)
+        await state.set_state(PlayerokLogin.waiting_email_code)
+        await message.answer("Запрос кода отправлен. Проверь почту Playerok и введи одноразовый код сюда. Код не сохраняется в базе и не выводится в логи.")
+    except Exception:
+        try:
+            await account.aclose()
+        except Exception:
+            pass
+        await state.clear()
+        await message.answer("Не удалось запросить код. Возможно, Playerok отклонил запрос или потребовал дополнительную проверку. CAPTCHA и другие защиты не обходятся; попробуй позже.")
+
+
+@router.message(PlayerokLogin.waiting_email_code)
+async def playerok_receive_email_code(message: Message, state: FSMContext):
+    global playerok_account, pending_playerok_account
+    if not is_admin(message):
+        return await deny(message)
+    code = (message.text or "").strip()
+    if not code or len(code) > 32 or len(code.split()) != 1:
+        return await message.answer("Введи только одноразовый код из письма или /cancel.")
+    data = await state.get_data()
+    try:
+        result = await pending_playerok_account.auth_service.confirm_otp(data["email"], code)
+        if result.requires_two_factor:
+            await state.update_data(otp_result=result)
+            await state.set_state(PlayerokLogin.waiting_2fa_code)
+            return await message.answer("Playerok запросил дополнительный код 2FA из приложения-аутентификатора. Введи его сюда или /cancel.")
+        me = await pending_playerok_account.auth_service.me()
+        playerok_account = pending_playerok_account
+        pending_playerok_account = None
+        await state.clear()
+        await message.answer(f"Вход выполнен. Аккаунт Playerok: {me.username}.\nСессия пока хранится только в памяти и исчезнет при перезапуске FadeHost. Автовыдача ещё не подключена.")
+    except Exception:
+        if pending_playerok_account is not None:
+            try:
+                await pending_playerok_account.aclose()
+            except Exception:
+                pass
+        pending_playerok_account = None
+        await state.clear()
+        await message.answer("Не удалось подтвердить код. Проверь его и начни подключение заново.")
+
+
+@router.message(PlayerokLogin.waiting_2fa_code)
+async def playerok_receive_2fa_code(message: Message, state: FSMContext):
+    global playerok_account, pending_playerok_account
+    if not is_admin(message):
+        return await deny(message)
+    code = (message.text or "").strip()
+    if not code or len(code) > 32 or len(code.split()) != 1:
+        return await message.answer("Введи код из приложения-аутентификатора или /cancel.")
+    data = await state.get_data()
+    try:
+        await pending_playerok_account.auth_service.confirm_second_factor(data["otp_result"], code)
+        me = await pending_playerok_account.auth_service.me()
+        playerok_account = pending_playerok_account
+        pending_playerok_account = None
+        await state.clear()
+        await message.answer(f"Вход выполнен. Аккаунт Playerok: {me.username}.\nСессия пока хранится только в памяти и исчезнет при перезапуске FadeHost. Автовыдача ещё не подключена.")
+    except Exception:
+        if pending_playerok_account is not None:
+            try:
+                await pending_playerok_account.aclose()
+            except Exception:
+                pass
+        pending_playerok_account = None
+        await state.clear()
+        await message.answer("Не удалось подтвердить 2FA. Начни подключение заново.")
 
 
 @router.message(lambda message: message.text == "📦 Товары")
