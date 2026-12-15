@@ -73,8 +73,13 @@ class PlayerokLogin(StatesGroup):
 
 ADMIN_MENU = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text="📦 Товары"), KeyboardButton(text="📊 Статистика")],
-        [KeyboardButton(text="🔗 Подключить Playerok"), KeyboardButton(text="ℹ️ Помощь")],
+        [KeyboardButton(text="🎅 Автоответ"), KeyboardButton(text="🎁 Автовыдача и прайс")],
+        [KeyboardButton(text="🦌 Автоподнятие товаров")],
+        [KeyboardButton(text="💬 Сообщения"), KeyboardButton(text="🤝 Сделки")],
+        [KeyboardButton(text="🛍 Товары"), KeyboardButton(text="📈 Статистика")],
+        [KeyboardButton(text="❄️ Подписка"), KeyboardButton(text="💰 Вывод средств")],
+        [KeyboardButton(text="📊 Профиль"), KeyboardButton(text="⚙️ Настройки")],
+        [KeyboardButton(text="🎄 Пригласить друга"), KeyboardButton(text="🆘 Поддержка")],
     ],
     resize_keyboard=True,
 )
@@ -95,21 +100,24 @@ async def deny(message: Message) -> None:
 @router.message(CommandStart())
 async def start(message: Message):
     if is_admin(message):
+        result = await db.stats()
+        account_name = "подключён" if playerok_account is not None else "—"
+        auto_status = "включён" if autoreplies_enabled else "выключен"
+        reply_count = len(await db.list_replies())
         await message.answer(
-            "Привет! Это панель управления складом.\n\n"
-            "/products — каталог\n"
-            "/addproduct Название | Тип | Цена — добавить товар\n"
-            "/addstock ID — добавить остатки\n"
-            "/stats — статистика\n"
-            "/addreply ТРИГГЕР | ТЕКСТ — шаблон ответа\n"
-            "/replies — список шаблонов\n"
-            "/delreply ID — удалить шаблон\n"
-            "/help — помощь",
+            "🎄 **PlayerOK Helper** · панель управления ❄️\n\n"
+            f"👤 Аккаунт: {account_name}\n"
+            f"🤖 Автоответ: {auto_status} · шаблонов: {reply_count}\n"
+            "💎 Подписка: не подключена\n\n"
+            f"🛍 Товаров в базе: {result['products']}\n"
+            f"📦 Позиций на складе: {result['stock']}\n"
+            f"✅ Выдано: {result['delivered']}\n\n"
+            "👇 Выберите нужный раздел в меню",
             reply_markup=ADMIN_MENU,
+            parse_mode="Markdown",
         )
     else:
         await message.answer("Бот работает. Панель управления доступна только владельцу.")
-
 
 @router.message(lambda message: message.text == "🔗 Подключить Playerok")
 async def playerok_connect_info(message: Message, state: FSMContext):
@@ -220,6 +228,51 @@ async def playerok_receive_2fa_code(message: Message, state: FSMContext):
         pending_playerok_account = None
         await state.clear()
         await message.answer("Не удалось подтвердить 2FA. Начни подключение заново.")
+
+
+@router.message(lambda message: message.text == "🎅 Автоответ")
+async def menu_autoreply(message: Message):
+    if not is_admin(message):
+        return await deny(message)
+    count = len(await db.list_replies())
+    status = "включён" if autoreplies_enabled else "выключен"
+    await message.answer(
+        f"🤖 Автоответ {status}.\nШаблонов: {count}\n\n"
+        "Команды:\n/addreply ТРИГГЕР | ОТВЕТ\n/replies — список\n"
+        "/autoreplies on — включить\n/autoreplies off — выключить"
+    )
+
+
+@router.message(lambda message: message.text == "🛍 Товары")
+async def menu_products_button(message: Message):
+    await products(message)
+
+
+@router.message(lambda message: message.text == "📈 Статистика")
+async def menu_stats_button(message: Message):
+    await stats(message)
+
+
+@router.message(lambda message: message.text == "⚙️ Настройки")
+async def menu_settings_button(message: Message):
+    if not is_admin(message):
+        return await deny(message)
+    await message.answer(
+        "⚙️ Настройки\nПодключение Playerok: "
+        + ("выполнено" if playerok_account is not None else "не выполнено")
+        + "\nДля подключения нажми «🔗 Подключить Playerok»."
+    )
+
+
+@router.message(lambda message: message.text in {
+    "🎁 Автовыдача и прайс", "🦌 Автоподнятие товаров", "💬 Сообщения",
+    "🤝 Сделки", "❄️ Подписка", "💰 Вывод средств", "📊 Профиль",
+    "🎄 Пригласить друга", "🆘 Поддержка"
+})
+async def menu_coming_soon(message: Message):
+    if not is_admin(message):
+        return await deny(message)
+    await message.answer("Этот раздел пока не подключён. Сейчас доступны автоответ, товары и статистика.")
 
 
 @router.message(lambda message: message.text == "📦 Товары")
