@@ -27,6 +27,7 @@ autoreplies_enabled = True
 async def start_playerok_listener(account: Account):
     """Запускает обработку новых сообщений Playerok."""
     global playerok_listener_task
+    await account.get_me()  # Загружаем ID владельца для фильтрации собственных сообщений.
     if playerok_listener_task and not playerok_listener_task.done():
         return
     listener = account.listener(events=[EventType.NEW_MESSAGE])
