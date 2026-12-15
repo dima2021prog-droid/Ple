@@ -282,29 +282,49 @@ async def receive_stock(message: Message, state: FSMContext):
 async def products(message: Message):
     if not is_admin(message):
         return await deny(message)
-    rows = await db.list_products()
-    if not rows:
-        return await message.answer("Каталог пуст. Добавь товар командой /addproduct.")
-    available = [item for item in rows if int(item.get("stock_count") or 0) > 0]
-    unavailable = [item for item in rows if int(item.get("stock_count") or 0) <= 0]
-
-    lines = ["📦 ТОВАРЫ В НАЛИЧИИ"]
-    if available:
-        for item in available:
+    if playerok_account is None:
+        return await message.answer(
+            "Playerok пока не подключён. Нажми «🔗 Подключить Playerok» и войди заново."
+        )
+    try:
+        me = await playerok_account.get_me()
+        page = await playerok_account.items.search(user_id=me.id, first=50)
+        items = page.items
+        if not items:
+            return await message.answer("В твоём магазине Playerok пока не найдено товаров.")
+        lines = ["🛍 ТОВАРЫ ИЗ PLAYEROK"]
+        for item in items:
+            status = getattr(item.status, "value", item.status) or "Неизвестно"
+            status_names = {
+                "APPROVED": "✅ Активен",
+                "DRAFT": "📝 Черновик",
+                "PENDING_MODERATION": "🕒 На модерации",
+                "PENDING_APPROVAL": "🕒 Ожидает проверки",
+                "PENDING_STATUS_PAYMENT": "💳 Ожидает оплаты продвижения",
+                "DECLINED": "❌ Отклонён",
+                "BLOCKED": "⛔ Заблокирован",
+                "EXPIRED": "⌛ Истёк",
+                "SOLD": "💰 Продан",
+                "DISCONTINUED": "⏸ Снят с продажи",
+                "REMOVED": "🗑 Удалён",
+            }
+            status_text = status_names.get(str(status), str(status))
+            price = f"{item.price:g} ₽"
             lines.append(
-                f"\n✅ #{item['id']} {item['name']}\n"
-                f"Цена: {item['price']} | Остаток: {item['stock_count']} шт.\n"
-                f"Тип: {item['kind']}"
+                f"\n{item.name or 'Без названия'}\n"
+                f"Цена: {price}\n"
+                f"Статус: {status_text}\n"
+                f"{item.url}"
             )
-    else:
-        lines.append("\nСейчас нет товаров с доступным остатком.")
-
-    if unavailable:
-        lines.append("\n\n⛔ НЕТ В НАЛИЧИИ")
-        for item in unavailable:
-            lines.append(f"\n#{item['id']} {item['name']} — остаток 0")
-
-    await message.answer("\n".join(lines))
+        if page.has_next_page:
+            lines.append("\nПоказаны первые 50 товаров.")
+        await message.answer("\n".join(lines), disable_web_page_preview=True)
+    except Exception:
+        logging.exception("Не удалось получить товары Playerok")
+        await message.answer(
+            "Не получилось загрузить товары из Playerok. Возможно, сессия истекла. "
+            "Попробуй подключить аккаунт заново."
+        )
 
 
 @router.message(Command("addreply"))
